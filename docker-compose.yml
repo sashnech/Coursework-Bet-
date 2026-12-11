@@ -1,0 +1,61 @@
+# інфраструктура для локальної розробки (npm run db:up):
+#  - PostgreSQL 16: основна база
+#  - Mailpit: тестова пошта, ловить усі листи (вебінтерфейс http://localhost:8025)
+#  - backup: щоденний бекап БД о 03:00 у backups/ (зберігаються 14 днів)
+# api і фронт у розробці крутяться на хості (npm run dev),
+# повне розгортання в контейнерах дивись у docker-compose.prod.yml
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bet-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bet
+      POSTGRES_PASSWORD: bet
+      POSTGRES_DB: bet
+    ports:
+      - '5433:5432' # 5432 на хості часто зайнятий локальним PostgreSQL
+    volumes:
+      - bet-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U bet -d bet']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: bet-mailpit
+    restart: unless-stopped
+    ports:
+      - '1025:1025' # SMTP
+      - '8025:8025' # вебінтерфейс
+
+  backup:
+    image: postgres:16-alpine
+    container_name: bet-backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: bet
+      PGPASSWORD: bet
+      PGDATABASE: bet
+      BACKUP_KEEP_DAYS: 14
+      TZ: Europe/Kyiv
+    volumes:
+      - ./backups:/backups
+      - ./deploy/backup.sh:/usr/local/bin/backup.sh:ro
+    # копія одразу після старту і далі щодня о 03:00
+    entrypoint:
+      - sh
+      - -c
+      - |
+        echo '0 3 * * * sh /usr/local/bin/backup.sh > /proc/1/fd/1 2>&1' | crontab -
+        sh /usr/local/bin/backup.sh
+        exec crond -f -l 8
+
+volumes:
+  bet-pgdata:

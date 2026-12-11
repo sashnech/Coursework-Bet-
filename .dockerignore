@@ -1,0 +1,13 @@
+# у docker-образи не потрапляють залежності, збірки, секрети й локальні дані
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+backups
+deploy/certs
+loadtest/results
+.git
+.idea
+*.log

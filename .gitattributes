@@ -1,0 +1,4 @@
+# скрипти для linux-контейнерів мають лишатися з LF
+*.sh text eol=lf
+deploy/*.conf text eol=lf
+deploy/*.template text eol=lf

@@ -1,0 +1,446 @@
+// схема БД
+// усі гроші у VC, Decimal(14,2), щоб не мати похибок float
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// користувачі
+
+enum Role {
+  PLAYER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  BLOCKED
+}
+
+enum Language {
+  uk
+  en
+}
+
+model User {
+  id            String     @id @default(uuid())
+  email         String     @unique
+  nickname      String     @unique
+  passwordHash  String
+  birthDate     DateTime   @db.Date
+  role          Role       @default(PLAYER)
+  status        UserStatus @default(ACTIVE)
+  emailVerified Boolean    @default(false)
+  language      Language   @default(uk)
+  timezone      String     @default("Europe/Kyiv")
+  // налаштування сповіщень
+  notifyEmail   Boolean    @default(true)
+  notifyBets    Boolean    @default(true)
+  notifySupport Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  wallet        Wallet?
+  limits        ResponsibleLimits?
+  sessions      Session[]
+  emailTokens   EmailToken[]
+  bets          Bet[]
+  transactions  Transaction[]
+  payments      Payment[]
+  notifications Notification[]
+  tickets       SupportTicket[]
+  messages      SupportMessage[]
+  auditLogs     AuditLog[]
+}
+
+enum EmailTokenType {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+// одноразові токени з листів (зберігаємо тільки хеш)
+model EmailToken {
+  id        String         @id @default(uuid())
+  userId    String
+  type      EmailTokenType
+  tokenHash String         @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime       @default(now())
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+// сесія = один виданий refresh-токен
+model Session {
+  id          String    @id @default(uuid())
+  userId      String
+  refreshHash String
+  userAgent   String?
+  ip          String?
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// спроби входу, для ліміту 5 спроб за 15 хв
+model LoginAttempt {
+  id        String   @id @default(uuid())
+  email     String
+  success   Boolean
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+}
+
+// гаманець
+
+model Wallet {
+  userId      String    @id
+  balance     Decimal   @default(0) @db.Decimal(14, 2)
+  lastBonusAt DateTime?
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum TransactionType {
+  WELCOME_BONUS
+  DAILY_BONUS
+  DEPOSIT
+  BET
+  WIN
+  REFUND
+  ADJUSTMENT
+}
+
+model Transaction {
+  id           String          @id @default(uuid())
+  userId       String
+  type         TransactionType
+  amount       Decimal         @db.Decimal(14, 2) // зі знаком: + зарахування, − списання
+  balanceAfter Decimal         @db.Decimal(14, 2)
+  betId        String?
+  paymentId    String?
+  comment      String?
+  createdAt    DateTime        @default(now())
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bet          Bet?            @relation(fields: [betId], references: [id])
+
+  @@index([userId, createdAt])
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model Payment {
+  id         String        @id @default(uuid())
+  userId     String
+  provider   String // джерело оплати: mock = вбудована тестова оплата
+  externalId String?       @unique
+  amount     Decimal       @db.Decimal(14, 2)
+  status     PaymentStatus @default(PENDING)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// відповідальна гра
+
+model ResponsibleLimits {
+  userId              String    @id
+  dailyBetLimit       Decimal?  @db.Decimal(14, 2)
+  weeklyBetLimit      Decimal?  @db.Decimal(14, 2)
+  monthlyDepositLimit Decimal?  @db.Decimal(14, 2)
+  // збільшення ліміту діє через 24 год, до того лежить як "очікуване"
+  pendingDailyBetLimit       Decimal?  @db.Decimal(14, 2)
+  pendingWeeklyBetLimit      Decimal?  @db.Decimal(14, 2)
+  pendingMonthlyDepositLimit Decimal?  @db.Decimal(14, 2)
+  pendingDailyRemove         Boolean   @default(false)
+  pendingWeeklyRemove        Boolean   @default(false)
+  pendingMonthlyRemove       Boolean   @default(false)
+  pendingEffectiveAt         DateTime?
+  timeoutUntil               DateTime?
+  selfExcludedUntil          DateTime?
+  sessionReminderMinutes     Int?
+  updatedAt                  DateTime  @updatedAt
+  user                       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// лінія подій
+
+model Sport {
+  id          String       @id @default(uuid())
+  code        String       @unique // football | cs2 | dota2
+  name        String
+  isEsport    Boolean      @default(false)
+  margin      Decimal?     @db.Decimal(5, 4) // маржа для дисципліни (null = глобальна)
+  sortOrder   Int          @default(0)
+  tournaments Tournament[]
+  events      Event[]
+}
+
+model Tournament {
+  id         String   @id @default(uuid())
+  sportId    String
+  name       String
+  country    String?
+  provider   String?
+  externalId String?
+  margin     Decimal? @db.Decimal(5, 4)
+  sport      Sport    @relation(fields: [sportId], references: [id])
+  events     Event[]
+
+  @@unique([provider, externalId])
+  @@index([sportId])
+}
+
+enum EventStatus {
+  SCHEDULED // приймаються ставки
+  STARTED // подія почалась, прийом ставок закрито
+  FINISHED // є результат, очікує підтвердження адміністратором
+  SETTLED // результат підтверджено, ставки розраховано
+  CANCELLED // скасовано, ставки повернуто
+}
+
+enum EventSource {
+  API
+  MANUAL
+}
+
+model Event {
+  id           String      @id @default(uuid())
+  sportId      String
+  tournamentId String
+  home         String
+  away         String
+  startsAt     DateTime
+  status       EventStatus @default(SCHEDULED)
+  source       EventSource @default(API)
+  provider     String?
+  externalId   String?
+  bestOf       Int? // кіберспорт: формат серії (BO1, BO3)
+  // звідки стартові коефіцієнти: назва джерела (the-odds-api) або null, якщо модель
+  oddsSource   String?
+  // рахунок: у футболі голи, у кіберспорті виграні карти
+  scoreHome    Int?
+  scoreAway    Int?
+  // рахунок, отриманий від джерела (до підтвердження адміністратором)
+  apiScoreHome Int?
+  apiScoreAway Int?
+  settledAt    DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  sport        Sport       @relation(fields: [sportId], references: [id])
+  tournament   Tournament  @relation(fields: [tournamentId], references: [id])
+  markets      Market[]
+
+  @@unique([provider, externalId])
+  @@index([status, startsAt])
+  @@index([sportId, startsAt])
+}
+
+enum MarketType {
+  MATCH_RESULT // 1X2 (футбол)
+  DOUBLE_CHANCE // 1X, 12, X2 (футбол)
+  TOTAL // тотал голів (футбол) або карт (кіберспорт)
+  HANDICAP // фора
+  MATCH_WINNER // переможець матчу (кіберспорт)
+}
+
+enum MarketStatus {
+  OPEN
+  SUSPENDED
+  CLOSED
+  SETTLED
+}
+
+model Market {
+  id          String       @id @default(uuid())
+  eventId     String
+  type        MarketType
+  line        Decimal?     @db.Decimal(5, 2) // лінія тоталу/фори (фора рахується для господарів)
+  status      MarketStatus @default(OPEN)
+  margin      Decimal?     @db.Decimal(5, 4) // маржа для ринку (null = турнір/дисципліна/глобальна)
+  autoPricing Boolean      @default(true) // автоматичний перерахунок за обсягом ставок
+  // скільки виходів виграє за одного результату: 1 зазвичай, 2 для подвійного шансу
+  winners     Int          @default(1)
+  sortOrder   Int          @default(0)
+  event       Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  outcomes    Outcome[]
+
+  @@index([eventId])
+}
+
+enum OutcomeResult {
+  PENDING
+  WIN
+  LOSE
+  VOID
+}
+
+model Outcome {
+  id          String          @id @default(uuid())
+  marketId    String
+  code        String // HOME | DRAW | AWAY | 1X | 12 | X2 | OVER | UNDER
+  // базова "чесна" імовірність без маржі (із джерела або вручну)
+  baseProb    Decimal         @db.Decimal(8, 6)
+  odds        Decimal         @db.Decimal(8, 2)
+  stakeVolume Decimal         @default(0) @db.Decimal(14, 2) // обсяг ставок на вихід
+  result      OutcomeResult   @default(PENDING)
+  sortOrder   Int             @default(0)
+  market      Market          @relation(fields: [marketId], references: [id], onDelete: Cascade)
+  history     OddsHistory[]
+  selections  BetSelection[]
+
+  @@index([marketId])
+}
+
+enum OddsChangeReason {
+  INITIAL
+  SYNC
+  AUTO
+  MANUAL
+}
+
+model OddsHistory {
+  id        String           @id @default(uuid())
+  outcomeId String
+  odds      Decimal          @db.Decimal(8, 2)
+  reason    OddsChangeReason
+  createdAt DateTime         @default(now())
+  outcome   Outcome          @relation(fields: [outcomeId], references: [id], onDelete: Cascade)
+
+  @@index([outcomeId, createdAt])
+}
+
+// ставки
+
+enum BetType {
+  SINGLE
+  EXPRESS
+}
+
+enum BetStatus {
+  PENDING
+  WON
+  LOST
+  REFUNDED
+}
+
+model Bet {
+  id           String         @id @default(uuid())
+  userId       String
+  type         BetType
+  stake        Decimal        @db.Decimal(14, 2)
+  totalOdds    Decimal        @db.Decimal(12, 2)
+  potentialWin Decimal        @db.Decimal(14, 2)
+  status       BetStatus      @default(PENDING)
+  payout       Decimal?       @db.Decimal(14, 2)
+  createdAt    DateTime       @default(now())
+  settledAt    DateTime?
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  selections   BetSelection[]
+  transactions Transaction[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model BetSelection {
+  id        String        @id @default(uuid())
+  betId     String
+  outcomeId String
+  odds      Decimal       @db.Decimal(8, 2) // коефіцієнт, зафіксований у момент ставки
+  result    OutcomeResult @default(PENDING)
+  bet       Bet           @relation(fields: [betId], references: [id], onDelete: Cascade)
+  outcome   Outcome       @relation(fields: [outcomeId], references: [id])
+
+  @@index([outcomeId])
+  @@index([betId])
+}
+
+// сповіщення і підтримка
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  type      String // BET_WON | BET_LOST | BET_REFUNDED | DEPOSIT | SUPPORT_REPLY | LIMITS | SYSTEM
+  // параметри для тексту; сам текст формує клієнт мовою користувача
+  params    Json      @default("{}")
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+enum TicketStatus {
+  OPEN // очікує відповіді оператора
+  ANSWERED // оператор відповів
+  CLOSED
+}
+
+model SupportTicket {
+  id        String           @id @default(uuid())
+  userId    String
+  subject   String
+  status    TicketStatus     @default(OPEN)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  SupportMessage[]
+
+  @@index([status, updatedAt])
+  @@index([userId])
+}
+
+model SupportMessage {
+  id        String        @id @default(uuid())
+  ticketId  String
+  authorId  String
+  isStaff   Boolean       @default(false)
+  body      String
+  createdAt DateTime      @default(now())
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+// адміністрування
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  adminId   String
+  action    String
+  entity    String
+  entityId  String?
+  details   Json     @default("{}")
+  createdAt DateTime @default(now())
+  admin     User     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+}
+
+// глобальні налаштування платформи (ключ: значення)
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

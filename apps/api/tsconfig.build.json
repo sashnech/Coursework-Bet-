@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    // стан інкрементальної збірки зберігається всередині dist: коли nest видаляє dist перед збіркою
+    // (deleteOutDir), стан скидається разом із ним і файли гарантовано генеруються заново
+    "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo"
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "test", "dist", "**/*spec.ts"]
+}

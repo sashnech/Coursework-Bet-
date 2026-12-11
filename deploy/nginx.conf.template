@@ -1,0 +1,74 @@
+# nginx: HTTPS, статика фронтенду, проксі для REST API і WebSocket.
+# змінні ${...} підставляє envsubst з образу nginx під час старту контейнера
+
+# http → https
+server {
+    listen 80;
+    server_name _;
+    return 301 https://$host:${HTTPS_PUBLIC_PORT}$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${SERVER_NAME};
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+    ssl_session_cache   shared:SSL:10m;
+
+    server_tokens off;
+    client_max_body_size 1m;
+
+    # заголовки безпеки (OWASP Secure Headers)
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    # ізоляція від сторонніх джерел (усі ресурси свої)
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Cross-Origin-Embedder-Policy "require-corp" always;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # rest api
+    location /api/ {
+        proxy_pass http://api:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # websocket (Socket.IO): коефіцієнти, баланс, сповіщення наживо
+    location /socket.io/ {
+        proxy_pass http://api:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 1h;
+    }
+
+    # у файлів збірки хеш у назві, тому кешуємо надовго
+    location /assets/ {
+        root /usr/share/nginx/html;
+        expires 1y;
+    }
+
+    # spa: усі маршрути віддають index.html
+    location / {
+        root /usr/share/nginx/html;
+        # index.html завжди перевіряємо на сервері, щоб після оновлення клієнт отримав нову збірку
+        expires -1;
+        try_files $uri /index.html;
+    }
+}

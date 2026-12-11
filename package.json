@@ -1,0 +1,40 @@
+{
+  "name": "bet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bet – вебплатформа для прийняття ставок на спортивні та кіберспортивні події (віртуальна валюта VC)",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run prisma:migrate -w apps/api",
+    "db:seed": "npm run prisma:seed -w apps/api",
+    "db:reset": "npm run prisma:reset -w apps/api",
+    "dev:api": "npm run start:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "dev": "concurrently -k -n api,web -c green,cyan \"npm run dev:api\" \"npm run dev:web\"",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "lint": "npm run lint -w apps/api",
+    "format": "prettier --write \"apps/*/src/**/*.{ts,tsx,css}\"",
+    "test": "npm run test -w apps/api",
+    "test:cov": "npm run test:cov -w apps/api",
+    "db:backup": "docker exec bet-backup sh /usr/local/bin/backup.sh",
+    "prod:up": "docker compose -f docker-compose.prod.yml up -d --build",
+    "prod:down": "docker compose -f docker-compose.prod.yml down",
+    "prod:logs": "docker compose -f docker-compose.prod.yml logs -f --tail=100",
+    "prod:backup": "docker compose -f docker-compose.prod.yml exec backup sh /usr/local/bin/backup.sh",
+    "loadtest": "node loadtest/run.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "prettier": "^3.4.2"
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "effect": "^3.22.6",
+    "deepmerge-ts": "^8.0.2"
+  }
+}
